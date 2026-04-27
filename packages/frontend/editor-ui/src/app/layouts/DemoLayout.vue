@@ -3,7 +3,11 @@ import { computed, provide, onBeforeMount, onBeforeUnmount, onMounted } from 'vu
 import { useRoute, useRouter } from 'vue-router';
 import BaseLayout from './BaseLayout.vue';
 import DemoFooter from '@/features/execution/logs/components/DemoFooter.vue';
-import { WorkflowStateKey, WorkflowDocumentStoreKey } from '@/app/constants/injectionKeys';
+import {
+	WorkflowStateKey,
+	WorkflowDocumentStoreKey,
+	NDVStoreKey,
+} from '@/app/constants/injectionKeys';
 import { useProvideWorkflowId } from '@/app/composables/useProvideWorkflowId';
 import { useWorkflowState } from '@/app/composables/useWorkflowState';
 import { useWorkflowInitialization } from '@/app/composables/useWorkflowInitialization';
@@ -29,16 +33,20 @@ provide(WorkflowStateKey, workflowState);
 
 const {
 	initializeData,
+	initializeWorkflow,
 	currentWorkflowDocumentStore,
+	currentNDVStore,
 	cleanup: cleanupInitialization,
 } = useWorkflowInitialization(workflowState);
 
 useProvideWorkflowId();
 provide(WorkflowDocumentStoreKey, currentWorkflowDocumentStore);
+provide(NDVStoreKey, currentNDVStore);
 
 const { setup: setupPostMessages, cleanup: cleanupPostMessages } = usePostMessageHandler({
 	workflowState,
 	currentWorkflowDocumentStore,
+	currentNDVStore,
 });
 
 // Initialize push event handlers so relayed execution events (via postMessage
@@ -63,6 +71,7 @@ onBeforeMount(() => {
 
 onMounted(async () => {
 	await initializeData();
+	await initializeWorkflow();
 	pushConnection.initialize();
 
 	// When canExecute is enabled, establish a real WebSocket/SSE connection
@@ -84,7 +93,7 @@ onBeforeUnmount(() => {
 
 <template>
 	<BaseLayout>
-		<RouterView />
+		<RouterView v-if="currentNDVStore" />
 		<template #footer>
 			<DemoFooter />
 		</template>

@@ -76,22 +76,24 @@ describe('useNodeCreatorStore', () => {
 	let mockUseNodeTypesStore: MockedStore<typeof useNodeTypesStore>;
 	let mockUseWorkflowsStore: MockedStore<typeof useWorkflowsStore>;
 	let mockUseWorkflowDocumentStore: MockedStore<() => ReturnType<typeof useWorkflowDocumentStore>>;
-	let mockUseNDVStore: MockedStore<typeof useNDVStore>;
+	let mockUseNDVStore: MockedStore<() => ReturnType<typeof useNDVStore>>;
 	let mockUseViewStacks: MockedStore<typeof useViewStacks>;
 
 	beforeEach(async () => {
 		vi.useFakeTimers();
 		vi.resetAllMocks();
 		setActivePinia(createTestingPinia({ stubActions: false }));
-		nodeCreatorStore = useNodeCreatorStore();
 		mockUseNodeTypesStore = mockedStore(useNodeTypesStore);
 		mockUseWorkflowsStore = mockedStore(useWorkflowsStore);
 		mockUseWorkflowsStore.workflowId = 'test-wf-id';
 		mockUseWorkflowDocumentStore = mockedStore(() =>
-			useWorkflowDocumentStore(createWorkflowDocumentId('test-wf-id')),
+			useWorkflowDocumentStore(createWorkflowDocumentId(mockUseWorkflowsStore.workflowId)),
 		);
-		mockUseNDVStore = mockedStore(useNDVStore);
+		mockUseNDVStore = mockedStore(() =>
+			useNDVStore(createWorkflowDocumentId(mockUseWorkflowsStore.workflowId)),
+		);
 		mockUseViewStacks = mockedStore(useViewStacks);
+		nodeCreatorStore = useNodeCreatorStore();
 
 		mockUseWorkflowsStore.getNodeByName = vi.fn((name?: string) => {
 			return name ? ({ id: 'Test Node', name, type: name } as INodeUi) : null;

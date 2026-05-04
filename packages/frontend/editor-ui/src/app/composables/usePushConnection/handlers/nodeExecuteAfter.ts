@@ -1,6 +1,6 @@
 import type { NodeExecuteAfter } from '@n8n/api-types/push/execution';
 import { useAssistantStore } from '@/features/ai/assistant/assistant.store';
-import { useWorkflowsStore } from '@/app/stores/workflows.store';
+import { createExecutionDataId, useExecutionDataStore } from '@/app/stores/executionData.store';
 import type { INodeExecutionData, ITaskData } from 'n8n-workflow';
 import { TRIMMED_TASK_DATA_CONNECTIONS_KEY } from 'n8n-workflow';
 import type { PushPayload } from '@n8n/api-types';
@@ -14,7 +14,6 @@ export async function nodeExecuteAfter(
 	{ data: pushData }: NodeExecuteAfter,
 	{ workflowState }: { workflowState: WorkflowState },
 ) {
-	const workflowsStore = useWorkflowsStore();
 	const assistantStore = useAssistantStore();
 
 	/**
@@ -50,7 +49,9 @@ export async function nodeExecuteAfter(
 		},
 	};
 
-	workflowsStore.updateNodeExecutionStatus(pushDataWithPlaceholderOutputData);
+	useExecutionDataStore(createExecutionDataId(pushData.executionId)).updateNodeExecutionStatus(
+		pushDataWithPlaceholderOutputData,
+	);
 	workflowState.executingNode.removeExecutingNode(pushData.nodeName);
 
 	void assistantStore.onNodeExecution(pushData);

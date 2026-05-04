@@ -7,7 +7,7 @@ import {
 	traverseNodeParameters,
 } from 'n8n-workflow';
 import { computed, reactive, ref, watch, type Ref } from 'vue';
-import { useWorkflowsStore } from '../stores/workflows.store';
+import { useWorkflowId } from '@/app/composables/useWorkflowId';
 import {
 	useWorkflowDocumentStore,
 	createWorkflowDocumentId,
@@ -19,6 +19,10 @@ import { type IFormInput } from '@n8n/design-system';
 import { type JSONSchema7 } from 'json-schema';
 import { AI_MCP_TOOL_NODE_TYPE } from '../constants';
 import { TOOL_NODE_TYPES_NEED_INPUT } from '../utils/nodes/nodeTransforms';
+import {
+	createWorkflowExecutionSessionId,
+	useWorkflowExecutionSessionStore,
+} from '@/app/stores/workflowExecutionSession.store';
 
 export type FieldMetadata = {
 	nodeName: string;
@@ -30,23 +34,26 @@ interface GetToolParametersProps {
 
 export function useToolParameters({ node }: GetToolParametersProps) {
 	const parameters = ref<IFormInput[]>([]);
-	const workflowsStore = useWorkflowsStore();
+	const workflowId = useWorkflowId();
 	const projectsStore = useProjectsStore();
 	const nodeTypesStore = useNodeTypesStore();
 	const agentRequestStore = useAgentRequestStore();
 
 	const workflowDocumentStore = computed(() =>
-		useWorkflowDocumentStore(createWorkflowDocumentId(workflowsStore.workflowId)),
+		useWorkflowDocumentStore(createWorkflowDocumentId(workflowId.value)),
 	);
 
 	const selectedToolMap = reactive<Record<string, string | undefined>>({});
 	const error = ref<Error | undefined>(undefined);
 
+	const workflowExecutionSession = computed(() =>
+		useWorkflowExecutionSessionStore(createWorkflowExecutionSessionId(workflowId.value)),
+	);
+
 	const nodeRunData = computed(() => {
 		if (!node.value) return undefined;
 
-		const workflowExecutionData = workflowsStore.getWorkflowExecution;
-		const lastRunData = workflowExecutionData?.data?.resultData.runData[node.value?.name];
+		const lastRunData = workflowExecutionSession.value.activeExecutionRunData?.[node.value.name];
 		if (!lastRunData) return undefined;
 		return lastRunData[0];
 	});
@@ -114,7 +121,7 @@ export function useToolParameters({ node }: GetToolParametersProps) {
 			currentNodeParameters: newNode.parameters,
 			credentials: newNode.credentials,
 			projectId: projectsStore.currentProjectId,
-			workflowId: workflowsStore.workflowId,
+			workflowId: workflowId.value,
 		});
 
 		// Load available tools
@@ -271,7 +278,7 @@ export function useToolParameters({ node }: GetToolParametersProps) {
 			const initialValue = inputQuery?.[value.key]
 				? inputQuery[value.key]
 				: (agentRequestStore.getQueryValue(
-						workflowsStore.workflowId,
+						workflowId.value,
 						toolNode.id,
 						toolNode.name,
 						value.key,
@@ -300,12 +307,7 @@ export function useToolParameters({ node }: GetToolParametersProps) {
 			const inputQuery = inputOverrides?.[key];
 			const queryValue =
 				inputQuery ??
-				agentRequestStore.getQueryValue(
-					workflowsStore.workflowId,
-					toolNode.id,
-					toolNode.name,
-					key,
-				) ??
+				agentRequestStore.getQueryValue(workflowId.value, toolNode.id, toolNode.name, key) ??
 				'';
 
 			result.unshift({

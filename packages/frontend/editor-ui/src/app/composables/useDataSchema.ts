@@ -7,11 +7,15 @@ import type {
 	Schema,
 	SchemaType,
 } from '@/Interface';
-import { useWorkflowsStore } from '@/app/stores/workflows.store';
+import { useWorkflowId } from '@/app/composables/useWorkflowId';
 import {
 	useWorkflowDocumentStore,
 	createWorkflowDocumentId,
 } from '@/app/stores/workflowDocument.store';
+import {
+	createWorkflowExecutionSessionId,
+	useWorkflowExecutionSessionStore,
+} from '@/app/stores/workflowExecutionSession.store';
 import { generatePath, getNodeParentExpression } from '@/app/utils/mappingUtils';
 import { isObject } from '@/app/utils/objectUtils';
 import { isObj } from '@/app/utils/typeGuards';
@@ -181,15 +185,19 @@ export function useDataSchema() {
 		runIndex = 0,
 		outputIndex = 0,
 	): INodeExecutionData[] {
-		const { getWorkflowExecution } = useWorkflowsStore();
+		const workflowId = useWorkflowId();
+		const workflowExecutionSession = useWorkflowExecutionSessionStore(
+			createWorkflowExecutionSessionId(workflowId.value),
+		);
+		const execution = workflowExecutionSession.activeExecution;
 		if (node === null) {
 			return [];
 		}
 
-		if (getWorkflowExecution === null) {
+		if (execution === null) {
 			return [];
 		}
-		const executionData = getWorkflowExecution.data;
+		const executionData = execution.data;
 		if (!executionData?.resultData) {
 			// unknown status
 			return [];
@@ -211,9 +219,9 @@ export function useDataSchema() {
 	): INodeExecutionData[] {
 		if (!node) return [];
 
-		const workflowsStore = useWorkflowsStore();
+		const workflowId = useWorkflowId();
 		const workflowDocumentStore = useWorkflowDocumentStore(
-			createWorkflowDocumentId(workflowsStore.workflowId),
+			createWorkflowDocumentId(workflowId.value),
 		);
 		const pinnedData = workflowDocumentStore.getNodePinData(node.name)?.map((item) => item.json);
 		let inputData = getNodeInputData(node, runIndex, outputIndex);
@@ -396,6 +404,10 @@ const isEmptySchema = (schema: Schema) => {
 const prefixTitle = (title: string, prefix?: string) => (prefix ? `${prefix}[${title}]` : title);
 
 export const useFlattenSchema = () => {
+	const workflowId = useWorkflowId();
+	const workflowDocumentStore = computed(() =>
+		useWorkflowDocumentStore(createWorkflowDocumentId(workflowId.value)),
+	);
 	const closedNodes = ref<Set<string>>(new Set());
 	const toggleNode = (id: string) => {
 		if (closedNodes.value.has(id)) {
@@ -554,11 +566,6 @@ export const useFlattenSchema = () => {
 				acc.push(emptyItem(item.hasBinary ? 'emptySchemaWithBinary' : 'emptySchema', { level: 1 }));
 				return acc;
 			}
-
-			const workflowsStore = useWorkflowsStore();
-			const workflowDocumentStore = computed(() =>
-				useWorkflowDocumentStore(createWorkflowDocumentId(workflowsStore.workflowId)),
-			);
 
 			acc = acc.concat(
 				flattenSchema({

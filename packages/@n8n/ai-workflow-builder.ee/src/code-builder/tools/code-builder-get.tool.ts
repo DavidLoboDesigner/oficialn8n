@@ -7,7 +7,7 @@
 
 import { tool } from '@langchain/core/tools';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { z } from 'zod';
 
 /**
@@ -45,8 +45,8 @@ export function validatePathWithinBase(filePath: string, baseDir: string): boole
 	const resolvedPath = resolve(filePath);
 	const resolvedBase = resolve(baseDir);
 
-	// Path must start with base directory (with trailing separator to prevent prefix attacks)
-	return resolvedPath.startsWith(resolvedBase + '/') || resolvedPath === resolvedBase;
+	// Path must start with base directory + OS separator to prevent prefix attacks.
+	return resolvedPath.startsWith(resolvedBase + sep) || resolvedPath === resolvedBase;
 }
 
 /**

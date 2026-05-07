@@ -293,6 +293,7 @@ export const useInstanceAiStore = defineStore('instanceAi', () => {
 		debugEvents: runtime.debugEvents,
 		amendContext: runtime.amendContext,
 		resolvedConfirmationIds: runtime.resolvedConfirmationIds,
+		sessionAlwaysAllowKeys: runtime.sessionAlwaysAllowKeys,
 		feedbackByResponseId: runtime.feedbackByResponseId,
 
 		// Computed (re-exported)
@@ -338,6 +339,7 @@ export const useInstanceAiStore = defineStore('instanceAi', () => {
 		confirmAction: runtime.confirmAction,
 		confirmResourceDecision: runtime.confirmResourceDecision,
 		resolveConfirmation: runtime.resolveConfirmation,
+		addAlwaysAllowKey: runtime.addAlwaysAllowKey,
 		findToolCallByRequestId: runtime.findToolCallByRequestId,
 		copyFullTrace: runtime.copyFullTrace,
 		submitFeedback: runtime.submitFeedback,

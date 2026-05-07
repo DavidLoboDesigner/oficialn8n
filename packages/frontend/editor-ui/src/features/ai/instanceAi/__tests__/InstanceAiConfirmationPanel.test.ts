@@ -42,6 +42,12 @@ vi.mock('@n8n/stores/useRootStore', () => ({
 
 vi.mock('../toolLabels', () => ({
 	useToolLabel: () => ({ getToolLabel: (name: string) => name }),
+	getToolId: (name: string, args?: Record<string, unknown>) => {
+		const action = typeof args?.action === 'string' ? args.action : undefined;
+		return action ? `${name}.${action}` : name;
+	},
+	getToolActionPhrase: () => undefined,
+	stripActionPrefix: (headline: string) => headline,
 }));
 
 // Stub heavy child components
@@ -174,7 +180,7 @@ describe('InstanceAiConfirmationPanel telemetry', () => {
 					provided_inputs: [
 						{
 							label: 'Run this workflow?',
-							options: ['approve', 'deny'],
+							options: ['approve', 'deny', 'approve_always'],
 							option_chosen: 'approve',
 						},
 					],
@@ -219,7 +225,7 @@ describe('InstanceAiConfirmationPanel telemetry', () => {
 					provided_inputs: [
 						{
 							label: 'Delete this file?',
-							options: ['approve', 'deny'],
+							options: ['approve', 'deny', 'approve_always'],
 							option_chosen: 'deny',
 						},
 					],

@@ -87,7 +87,7 @@ function onDropdownSelect(action: string) {
 					i18n.baseText('instanceAi.domainAccess.prompt', { interpolate: { domain: props.host } })
 				}}
 			</N8nText>
-			<ConfirmationPreview>{{ props.url }}</ConfirmationPreview>
+			<ConfirmationPreview tool="research.fetch-url">{{ props.url }}</ConfirmationPreview>
 		</div>
 
 		<ConfirmationFooter>

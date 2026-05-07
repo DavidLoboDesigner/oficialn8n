@@ -82,6 +82,26 @@ documentTitle.set(i18n.baseText('instanceAi.view.title'));
 // it in its natural chronological slot.
 const builderAgents = computed(() => collectActiveBuilderAgents(store.messages));
 
+// True when at least one pending confirmation belongs to the floating
+// approval-wrapped group (generic approvals + domain access). Other types
+// (questions, plan review, text input, setup, gateway resource) render
+// inline in the chat flow and don't trigger the floating panel.
+// Must stay aligned with `isApprovalWrapped` in InstanceAiConfirmationPanel.vue —
+// otherwise an explicit `inputType: 'approval'` would be filtered out of both
+// inline and floating renders, leaving the run with no approval UI.
+const hasFloatingConfirmation = computed(() =>
+	store.pendingConfirmations.some((item) => {
+		const conf = item.toolCall.confirmation;
+		if (conf.domainAccess) return true;
+		return (
+			!conf.credentialRequests?.length &&
+			!conf.setupRequests?.length &&
+			(!conf.inputType || conf.inputType === 'approval') &&
+			!conf.questions?.length
+		);
+	}),
+);
+
 // Assistant messages whose only content has been extracted to the bottom
 // builder section (or which haven't produced anything renderable yet) would
 // otherwise leave an empty wrapper in the list — filter them out.
@@ -311,8 +331,11 @@ watch(chatInputRef, (el) => {
 
 // --- Floating input dynamic padding ---
 const inputContainerRef = useTemplateRef<HTMLElement>('inputContainer');
+const floatingOverlayRef = useTemplateRef<HTMLElement>('floatingOverlay');
 const inputAreaHeight = ref(120);
+const floatingOverlayHeight = ref(0);
 let resizeObserver: ResizeObserver | null = null;
+let floatingOverlayObserver: ResizeObserver | null = null;
 
 watch(
 	inputContainerRef,
@@ -330,9 +353,50 @@ watch(
 	{ immediate: true },
 );
 
+// Observed separately from `inputContainer` so the StatusBar/approval panel
+// growth feeds into messageList padding (lets the user scroll messages out
+// from behind the floating dialog) without coupling the input's measurement.
+watch(
+	floatingOverlayRef,
+	(el) => {
+		floatingOverlayObserver?.disconnect();
+		if (el) {
+			floatingOverlayObserver = new ResizeObserver((entries) => {
+				for (const entry of entries) {
+					floatingOverlayHeight.value =
+						entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
+				}
+			});
+			floatingOverlayObserver.observe(el);
+		}
+	},
+	{ immediate: true },
+);
+
+// Spacer height tracks the peak overlay height for the lifetime of the
+// thread — it never shrinks. Without this, a tall approval panel
+// dismissing while the user is scrolled into the spacer area would
+// contract scrollHeight, the browser would clamp scrollTop back to the
+// new max, and the chat content would visibly drop. Letting the spacer
+// stay at its peak leaves a persistent empty region at the bottom of the
+// scroll area, which the user has explicitly accepted as the trade-off.
+const renderedSpacerHeight = ref(0);
+
+watch(floatingOverlayHeight, (newH) => {
+	if (newH > renderedSpacerHeight.value) renderedSpacerHeight.value = newH;
+});
+
+watch(
+	() => store.currentThreadId,
+	() => {
+		renderedSpacerHeight.value = floatingOverlayHeight.value;
+	},
+);
+
 onUnmounted(() => {
 	contentResizeObserver?.disconnect();
 	resizeObserver?.disconnect();
+	floatingOverlayObserver?.disconnect();
 	executionTracking.cleanup();
 	store.closeSSE();
 	store.stopCreditsPushListener();
@@ -549,7 +613,7 @@ function handleStop() {
 							<div
 								ref="scrollable"
 								:class="$style.messageList"
-								:style="{ paddingBottom: `calc(${inputAreaHeight}px + var(--spacing--sm))` }"
+								:style="{ paddingBottom: `calc(${inputAreaHeight}px + var(--spacing--2xl))` }"
 							>
 								<TransitionGroup name="message-slide">
 									<InstanceAiMessage
@@ -568,14 +632,28 @@ function handleStop() {
 										:agent-node="builder"
 									/>
 								</div>
-								<InstanceAiConfirmationPanel />
+								<!-- Inline confirmation surfaces (questions, plan review, text
+									 input, setup, credential setup, gateway resource decision)
+									 render in the chat flow. Approval-wrapped items are pinned
+									 to the floating input below instead. -->
+								<InstanceAiConfirmationPanel kind="inline" />
 							</div>
+							<!-- Spacer for the floating overlay (status bar + approval panel).
+								 Kept as a sibling of `messageList` so its dynamic height grows
+								 the scroll container (letting the user scroll dialog-obscured
+								 content into view) without triggering the messageList resize
+								 observer — that observer drives stream auto-scroll, and we
+								 don't want approvals appearing or disappearing to shift the
+								 visible content. Height is sticky at the per-thread peak so
+								 dismissing a dialog never contracts scrollHeight under the
+								 user's current scrollTop. -->
+							<div :style="{ height: `${renderedSpacerHeight}px`, flexShrink: 0 }" />
 						</N8nScrollArea>
 
 						<!-- Scroll to bottom button -->
 						<div
 							:class="$style.scrollButtonContainer"
-							:style="{ bottom: `${inputAreaHeight + 8}px` }"
+							:style="{ bottom: `${inputAreaHeight + floatingOverlayHeight + 8}px` }"
 						>
 							<Transition name="fade">
 								<N8nIconButton
@@ -591,10 +669,29 @@ function handleStop() {
 							</Transition>
 						</div>
 
+						<!-- Floating overlay above the input: status bar (always shown
+							 when streaming) sits on top, the approval panel slides in
+							 underneath it when an approval is pending. Kept outside
+							 `inputContainer` so neither the status bar transition nor an
+							 approval appearing/disappearing reflows the scrolled chat. -->
+						<div
+							ref="floatingOverlay"
+							:class="$style.floatingOverlay"
+							:style="{ bottom: `${inputAreaHeight}px` }"
+						>
+							<div :class="$style.inputConstraint">
+								<InstanceAiStatusBar />
+								<Transition name="floating-confirmation">
+									<div v-if="hasFloatingConfirmation" :class="$style.floatingConfirmation">
+										<InstanceAiConfirmationPanel kind="floating" />
+									</div>
+								</Transition>
+							</div>
+						</div>
+
 						<!-- Floating input -->
 						<div ref="inputContainer" :class="$style.inputContainer">
 							<div :class="$style.inputConstraint">
-								<InstanceAiStatusBar />
 								<CreditWarningBanner
 									v-if="showCreditBanner"
 									:credits-remaining="store.creditsRemaining"
@@ -851,14 +948,32 @@ function handleStop() {
 
 .scrollToBottomButton {
 	pointer-events: auto;
-	background: var(--color--background--light-2);
-	border: var(--border);
-	border-radius: var(--radius);
-	color: var(--color--text--tint-1);
+	border-radius: var(--radius--lg);
+	color: var(--icon-color--strong);
 
-	&:hover {
-		background: var(--color--foreground--tint-2);
-	}
+	// N8nButton drives bg/border/shadow via CSS custom properties internally,
+	// and the `.outline` variant sets `--button--color--background: transparent`
+	// at higher specificity (`.button.outline`). Force our values with
+	// `!important` so the button has an opaque background at rest, on hover,
+	// and on active — never letting chat text bleed through.
+	--button--color--background: var(--color--background--light-2) !important;
+	--button--color--background-hover: var(--color--background--light-2) !important;
+	--button--color--background-active: var(--color--background--light-2) !important;
+	--button--border-color: light-dark(
+		var(--color--black-alpha-200),
+		var(--color--white-alpha-100)
+	) !important;
+	--button--border-color--hover: light-dark(
+		var(--color--black-alpha-200),
+		var(--color--white-alpha-100)
+	) !important;
+	--button--border-color--active: light-dark(
+		var(--color--black-alpha-200),
+		var(--color--white-alpha-100)
+	) !important;
+	--button--shadow: var(--shadow--sm) !important;
+	--button--shadow--hover: var(--shadow--sm) !important;
+	--button--shadow--active: var(--shadow--sm) !important;
 }
 
 .inputContainer {
@@ -867,7 +982,9 @@ function handleStop() {
 	left: 0;
 	right: 0;
 	padding: 0 var(--spacing--lg) var(--spacing--sm);
-	background: linear-gradient(transparent 0%, var(--color--background--light-2) 30%);
+	// Solid so messages can't peek through the input's rounded top corners.
+	// The fade above happens in `floatingOverlay`.
+	background: var(--color--background--light-2);
 	pointer-events: none;
 	z-index: 2;
 
@@ -879,6 +996,44 @@ function handleStop() {
 .inputConstraint {
 	max-width: 750px;
 	margin: 0 auto;
+}
+
+.floatingOverlay {
+	position: absolute;
+	left: 0;
+	right: 0;
+	padding: 0 var(--spacing--lg);
+	// Solid so the dialog's rounded corners and the gap below it never
+	// reveal scrolling chat content behind them. The fade above the whole
+	// floating group is provided by the ::before pseudo-element below.
+	background: var(--color--background--light-2);
+	pointer-events: none;
+	z-index: 2;
+
+	// Gradient that sits above the entire floating group (status bar +
+	// approval panel + chat input). Lets chat text fade into the chat
+	// background as it scrolls toward the floating components instead of
+	// crashing into them with a hard edge.
+	&::before {
+		content: '';
+		position: absolute;
+		bottom: 100%;
+		left: 0;
+		right: 0;
+		height: 48px;
+		background: linear-gradient(to bottom, transparent 0%, var(--color--background--light-2) 100%);
+		pointer-events: none;
+	}
+
+	& > * {
+		pointer-events: auto;
+	}
+}
+
+.floatingConfirmation {
+	margin-top: var(--spacing--3xs);
+	// Pin a 12px gap between the approval dialog and the chat input below it.
+	margin-bottom: var(--spacing--xs);
 }
 
 .previewPanel {
@@ -922,6 +1077,38 @@ function handleStop() {
 .fade-enter-active,
 .fade-leave-active {
 	transition: opacity 0.2s ease;
+}
+
+.floating-confirmation-enter-active {
+	animation: floating-confirmation-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.floating-confirmation-leave-active {
+	animation: floating-confirmation-leave 125ms cubic-bezier(0.55, 0.055, 0.675, 0.19) forwards;
+}
+
+@keyframes floating-confirmation-enter {
+	from {
+		opacity: 0;
+		transform: scale(0.95);
+	}
+
+	to {
+		opacity: 1;
+		transform: scale(1);
+	}
+}
+
+@keyframes floating-confirmation-leave {
+	from {
+		opacity: 1;
+		transform: scale(1);
+	}
+
+	to {
+		opacity: 0;
+		transform: scale(0.95);
+	}
 }
 
 .sidebar-slide-enter-active,

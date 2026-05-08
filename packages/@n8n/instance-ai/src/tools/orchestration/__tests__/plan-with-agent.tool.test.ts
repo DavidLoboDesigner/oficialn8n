@@ -393,6 +393,6 @@ describe('getRecentMessages', () => {
 
 		const messages = await __testGetRecentMessages(context, 5);
 
-		expect(messages).toEqual([{ role: 'user', content: 'Build a Slack to-do agent' }]);
+		expect(messages).toEqual([{ role: 'user', text: 'Build a Slack to-do agent' }]);
 	});
 });

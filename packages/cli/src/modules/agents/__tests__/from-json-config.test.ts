@@ -9,6 +9,33 @@ import {
 import { buildFromJson } from '../json-config/from-json-config';
 import type { ToolExecutor } from '../json-config/from-json-config';
 
+type EmbeddingProviderOpts = {
+	apiKey?: string;
+	baseURL?: string;
+};
+
+jest.mock('@ai-sdk/openai', () => ({
+	createOpenAI: (opts?: EmbeddingProviderOpts) =>
+		Object.assign(
+			(model: string) => ({
+				provider: 'openai',
+				modelId: model,
+				apiKey: opts?.apiKey,
+				baseURL: opts?.baseURL,
+				specificationVersion: 'v3',
+			}),
+			{
+				embeddingModel: (model: string) => ({
+					provider: 'openai',
+					modelId: model,
+					apiKey: opts?.apiKey,
+					baseURL: opts?.baseURL,
+					specificationVersion: 'v2',
+				}),
+			},
+		),
+}));
+
 // ---------------------------------------------------------------------------
 // buildFromJson() tests
 // ---------------------------------------------------------------------------
@@ -50,17 +77,65 @@ describe('buildFromJson()', () => {
 			agent as {
 				memoryConfig?: {
 					lastMessages: number;
-					workingMemory?: {
-						template: string;
-						structured: boolean;
-						scope: 'resource' | 'thread';
-						instruction?: string;
+					observationLog?: {
+						renderTokenBudget?: number;
+					};
+					observationalMemory?: {
+						observerThresholdTokens?: number;
+						reflectorThresholdTokens?: number;
+						observationLogTailLimit?: number;
+						lockTtlMs?: number;
+						observe?: unknown;
+						reflect?: unknown;
+					};
+					episodicMemory?: {
+						topK?: number;
+						halfLifeDays?: number;
+						maxEntriesPerRun?: number;
+						maxEntryLength?: number;
+						embedder?: unknown;
+						embeddingModel?: string;
+						extract?: unknown;
+						reflect?: unknown;
 					};
 				};
 			}
 		).memoryConfig;
 
 	const makeMockMemoryFactory = () => jest.fn();
+
+	const makeMockMemoryBackend = () => ({
+		getThread: jest.fn(),
+		saveThread: jest.fn(),
+		deleteThread: jest.fn(),
+		getMessages: jest.fn().mockResolvedValue([]),
+		saveMessages: jest.fn(),
+		deleteMessages: jest.fn(),
+		appendObservationLogEntries: jest.fn(),
+		getActiveObservationLog: jest.fn(),
+		getObservationLog: jest.fn(),
+		dropObservationLogEntries: jest.fn(),
+		supersedeObservationLogEntries: jest.fn(),
+		applyObservationLogReflection: jest.fn(),
+		getMessagesForScope: jest.fn(),
+		getCursor: jest.fn(),
+		setCursor: jest.fn(),
+		acquireObservationLogTaskLock: jest.fn(),
+		releaseObservationLogTaskLock: jest.fn(),
+		saveEpisodicMemoryEntries: jest.fn(),
+		saveEpisodicMemoryEntrySources: jest.fn(),
+		saveEpisodicMemoryEntryWithSources: jest.fn(),
+		searchEpisodicMemoryEntries: jest.fn(),
+		supersedeEpisodicMemoryEntries: jest.fn(),
+		getEpisodicMemoryCursor: jest.fn(),
+		setEpisodicMemoryCursor: jest.fn(),
+		getEpisodicMemoryEntrySources: jest.fn(),
+		applyEpisodicMemoryReflection: jest.fn(),
+		describe: jest
+			.fn()
+			.mockReturnValue({ name: 'n8n', constructorName: 'N8nMemory', connectionParams: null }),
+		close: jest.fn(),
+	});
 
 	it('sets name, model, and instructions', async () => {
 		const agent = await buildFromJson(
@@ -418,21 +493,20 @@ describe('buildFromJson()', () => {
 	});
 
 	it('configures memory when enabled', async () => {
-		const mockMemory = {
-			getThread: jest.fn(),
-			saveThread: jest.fn(),
-			deleteThread: jest.fn(),
-			getMessages: jest.fn().mockResolvedValue([]),
-			saveMessages: jest.fn(),
-			deleteMessages: jest.fn(),
-			describe: jest
-				.fn()
-				.mockReturnValue({ name: 'n8n', constructorName: 'N8nMemory', connectionParams: null }),
-			close: jest.fn(),
-		};
-
+		const mockMemory = makeMockMemoryBackend();
 		const config = makeConfig({
-			memory: { enabled: true, storage: 'n8n', lastMessages: 15 },
+			memory: {
+				enabled: true,
+				storage: 'n8n',
+				lastMessages: 15,
+				observationalMemory: {
+					observerThresholdTokens: 4_000,
+					reflectorThresholdTokens: 12_000,
+					renderTokenBudget: 4_000,
+					observationLogTailLimit: 10,
+					lockTtlMs: 5_000,
+				},
+			},
 		});
 
 		const memoryFactory = jest.fn().mockReturnValue(mockMemory);
@@ -450,26 +524,132 @@ describe('buildFromJson()', () => {
 		expect(memoryFactory).toHaveBeenCalledWith(config.memory);
 		expect(agent.snapshot.hasMemory).toBe(true);
 		expect(getMemoryConfig(agent)?.lastMessages).toBe(15);
-		expect(getMemoryConfig(agent)?.workingMemory).toMatchObject({
-			structured: false,
-			scope: 'thread',
+		expect(getMemoryConfig(agent)?.observationLog).toEqual({ renderTokenBudget: 4_000 });
+		expect(getMemoryConfig(agent)?.observationalMemory).toMatchObject({
+			observerThresholdTokens: 4_000,
+			reflectorThresholdTokens: 12_000,
+			observationLogTailLimit: 10,
+			lockTtlMs: 5_000,
+			observe: expect.any(Function),
+			reflect: expect.any(Function),
 		});
-		expect(getMemoryConfig(agent)?.workingMemory?.template).toContain('Thread memory');
-		expect(getMemoryConfig(agent)?.workingMemory?.template).toContain('Current goal/task');
-		expect(getMemoryConfig(agent)?.workingMemory?.template).toContain('Key active items');
-		expect(getMemoryConfig(agent)?.workingMemory?.template).toContain('Resolved or superseded');
-		expect(getMemoryConfig(agent)?.workingMemory?.instruction).toContain(
-			'only to this same session/thread',
+	});
+
+	it('applies observational memory defaults when memory is enabled', async () => {
+		const config = makeConfig({
+			memory: { enabled: true, storage: 'n8n' },
+		});
+
+		const agent = await buildFromJson(
+			config,
+			{},
+			{
+				toolExecutor: makeMockToolExecutor(),
+				credentialProvider: makeMockCredentialProvider(),
+				memoryFactory: jest.fn().mockReturnValue(makeMockMemoryBackend()),
+			},
 		);
-		expect(getMemoryConfig(agent)?.workingMemory?.instruction).toContain('different session');
-		expect(getMemoryConfig(agent)?.workingMemory?.instruction).toContain('new thread');
-		expect(getMemoryConfig(agent)?.workingMemory?.instruction).toContain('cross-thread profile');
-		expect(getMemoryConfig(agent)?.workingMemory?.instruction).toContain(
-			'Treat working memory as internal context',
+
+		expect(getMemoryConfig(agent)?.observationalMemory).toMatchObject({
+			observerThresholdTokens: 2_000,
+			reflectorThresholdTokens: 8_000,
+			observationLogTailLimit: 20,
+			observe: expect.any(Function),
+			reflect: expect.any(Function),
+		});
+		expect(getMemoryConfig(agent)?.observationLog).toEqual({ renderTokenBudget: 8_000 });
+	});
+
+	it('enables observational memory by default when memory is enabled', async () => {
+		const config = makeConfig({
+			memory: { enabled: true, storage: 'n8n' },
+		});
+
+		const agent = await buildFromJson(
+			config,
+			{},
+			{
+				toolExecutor: makeMockToolExecutor(),
+				credentialProvider: makeMockCredentialProvider(),
+				memoryFactory: jest.fn().mockReturnValue(makeMockMemoryBackend()),
+			},
 		);
-		expect(getMemoryConfig(agent)?.workingMemory?.instruction).not.toContain(
-			'update_working_memory',
+
+		expect(agent.snapshot.hasObservationalMemory).toBe(true);
+		expect(getMemoryConfig(agent)?.observationalMemory).toMatchObject({
+			observerThresholdTokens: 2_000,
+			reflectorThresholdTokens: 8_000,
+			lockTtlMs: 30_000,
+			observe: expect.any(Function),
+			reflect: expect.any(Function),
+		});
+	});
+
+	it('configures episodic memory with the OpenAI embedding credential', async () => {
+		const credentialProvider = {
+			resolve: jest.fn().mockResolvedValue({
+				apiKey: 'test-api-key',
+				url: 'https://custom.example/v1',
+			}),
+			list: jest.fn().mockResolvedValue([]),
+		};
+		const config = makeConfig({
+			memory: {
+				enabled: true,
+				storage: 'n8n',
+				episodicMemory: {
+					enabled: true,
+					credential: 'openai-key',
+					topK: 7,
+					maxEntryLength: 800,
+				},
+			},
+		});
+
+		const agent = await buildFromJson(
+			config,
+			{},
+			{
+				toolExecutor: makeMockToolExecutor(),
+				credentialProvider,
+				memoryFactory: jest.fn().mockReturnValue(makeMockMemoryBackend()),
+			},
 		);
+
+		expect(credentialProvider.resolve).toHaveBeenCalledWith('openai-key');
+		expect(agent.snapshot.hasEpisodicMemory).toBe(true);
+		const embedder = getMemoryConfig(agent)?.episodicMemory?.embedder as Record<string, unknown>;
+		expect(getMemoryConfig(agent)?.episodicMemory).toMatchObject({
+			topK: 7,
+			maxEntryLength: 800,
+			embeddingModel: 'openai/text-embedding-3-small',
+			embedder: expect.any(Object),
+			extract: expect.any(Function),
+			reflect: expect.any(Function),
+		});
+		expect(embedder.apiKey).toBe('test-api-key');
+		expect(embedder.baseURL).toBe('https://custom.example/v1');
+	});
+
+	it('can disable observational memory while keeping message memory', async () => {
+		const config = makeConfig({
+			memory: { enabled: true, storage: 'n8n', observationalMemory: { enabled: false } },
+		});
+
+		const agent = await buildFromJson(
+			config,
+			{},
+			{
+				toolExecutor: makeMockToolExecutor(),
+				credentialProvider: makeMockCredentialProvider(),
+				memoryFactory: jest.fn().mockReturnValue(makeMockMemoryBackend()),
+			},
+		);
+
+		expect(agent.snapshot.hasMemory).toBe(true);
+		expect(agent.snapshot.hasObservationalMemory).toBe(false);
+		expect(getMemoryConfig(agent)?.observationLog).toBeUndefined();
+		expect(getMemoryConfig(agent)?.observationalMemory).toBeUndefined();
 	});
 
 	it('skips memory when memory.enabled is false', async () => {

@@ -179,6 +179,8 @@ import { CreateAgentExecutionTables1783000000001 } from '../common/1783000000001
 import { CreateAgentObservationTables1784000000000 } from '../common/1784000000000-CreateAgentObservationTables';
 import { ReplaceAgentObservationTables1784000000001 } from '../common/1784000000001-ReplaceAgentObservationTables';
 import { DropAgentExecutionWorkingMemory1784000000002 } from '../common/1784000000002-DropAgentExecutionWorkingMemory';
+import { CreateInstanceAiCheckpointTable1784000000004 } from '../common/1784000000004-CreateInstanceAiCheckpointTable';
+import { ResetInstanceAiNativePersistence1784000000005 } from '../common/1784000000005-ResetInstanceAiNativePersistence';
 import type { Migration } from '../migration-types';
 
 export const postgresMigrations: Migration[] = [
@@ -363,4 +365,6 @@ export const postgresMigrations: Migration[] = [
 	ReplaceAgentObservationTables1784000000001,
 	DropAgentExecutionWorkingMemory1784000000002,
 	LimitWorkflowVersionTriggerToContent1784000000003,
+	CreateInstanceAiCheckpointTable1784000000004,
+	ResetInstanceAiNativePersistence1784000000005,
 ];
